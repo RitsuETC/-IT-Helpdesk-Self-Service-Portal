@@ -440,10 +440,11 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
   const [showCreateForm, setShowCreateForm] = useState(initialOpenCreate || createOnly)
   const [priorityFilter, setPriorityFilter] = useState('ALL')
   const [rooms, setRooms] = useState([])
+  const [selectedRoom, setSelectedRoom] = useState('')
   const [ticketDraft, setTicketDraft] = useState({ judul: '', deskripsi: '' })
   const [suggestionDismissed, setSuggestionDismissed] = useState(false)
-  
-  // State untuk Pagination
+
+
   const [currentPage, setCurrentPage] = useState(1)
   const ITEMS_PER_PAGE = 15
 
@@ -455,10 +456,10 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
     setSuggestionDismissed(false)
   }
   const closeCreateForm = () => {
-    setShowCreateForm(false)
+    setShowCreateForm(inlineCreate)
     setTicketDraft({ judul: '', deskripsi: '' })
     setSuggestionDismissed(false)
-    onCloseCreate?.()
+    if (!inlineCreate) onCloseCreate?.()
   }
   const handleSuggestionResolved = () => {
     if (!inlineCreate) {
@@ -485,9 +486,11 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
     try {
       const res = await api('/tickets/meta/options', { token })
       setRooms(res.data?.rooms || [])
+      setSelectedRoom(res.data?.accountRoom ? String(res.data.accountRoom.id) : '')
     } catch (err) {
       console.error('Failed to load meta options', err)
       setRooms([])
+      setSelectedRoom('')
     }
   }
 
@@ -518,10 +521,10 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
           deskripsi: form.get('deskripsi'),
         }
       })
-      setShowCreateForm(false)
+      setShowCreateForm(inlineCreate)
       setTicketDraft({ judul: '', deskripsi: '' })
       setSuggestionDismissed(false)
-      onCloseCreate?.()
+      if (!inlineCreate) onCloseCreate?.()
       loadTickets()
     } catch (err) {
       onError(err.message)
@@ -609,7 +612,7 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
           <h2>{inlineCreate ? 'Laporkan Kendala IT' : 'Buat Tiket Baru'}</h2>
           <label>Judul Kendala<input name="judul" required value={ticketDraft.judul} onChange={updateDraft('judul')} placeholder="Contoh: Printer Rusak" /></label>
           <label>Kategori<select name="kategori"><option value="Hardware">Hardware</option><option value="Software">Software</option><option value="Jaringan">Jaringan</option><option value="Lainnya">Lainnya</option></select></label>
-          <label>Lokasi / Ruangan<select name="ruangan" required defaultValue=""><option value="" disabled>-- Pilih Ruangan --</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.ruangan}</option>)}</select></label>
+          <label>Lokasi / Ruangan<select name="ruangan" required value={selectedRoom} onChange={(event) => setSelectedRoom(event.target.value)}><option value="" disabled>-- Pilih Ruangan --</option>{rooms.map((room) => <option key={room.id} value={room.id}>{room.ruangan}</option>)}</select></label>
           <label>Deskripsi Masalah<textarea name="deskripsi" required value={ticketDraft.deskripsi} onChange={updateDraft('deskripsi')} placeholder="Jelaskan kendala secara rinci..." rows="3" /></label>
           {!suggestionDismissed && <SmartKnowledgeSuggestion articles={suggestions} onResolved={handleSuggestionResolved} onContinue={() => setSuggestionDismissed(true)} onOpenArticle={(article) => { closeCreateForm(); onOpenArticle?.(article) }} />}
           <button type="submit">Kirim Laporan Tiket</button>
@@ -872,11 +875,9 @@ export default function Tickets({ token, user, articles = [], onError, onRequire
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: '600', color: '#374151' }}>
               Lokasi / Ruangan
-              <select name="ruangan" required defaultValue="" style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid #d1d5db', fontSize: '12px', background: '#fff', outline: 'none' }}>
+              <select name="ruangan" required value={selectedRoom} onChange={(event) => setSelectedRoom(event.target.value)} style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid #d1d5db', fontSize: '12px', background: '#fff', outline: 'none' }}>
                 <option value="" disabled>-- Pilih Ruangan --</option>
-                {rooms.map(r => (
-                  <option key={r.id} value={r.id}>{r.ruangan}</option>
-                ))}
+                {rooms.map(r => <option key={r.id} value={r.id}>{r.ruangan}</option>)}
               </select>
             </label>
 

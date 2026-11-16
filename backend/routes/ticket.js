@@ -147,9 +147,9 @@ router.get("/", verifyToken, async (req, res) => {
 });
 
 // GET pilihan kategori, ruangan, dan prioritas
-router.get("/meta/options", verifyToken, async (_req, res) => {
+router.get("/meta/options", verifyToken, async (req, res) => {
   try {
-    const [categories, rooms, priorities, technicians, assets] = await Promise.all([
+    const [categories, rooms, priorities, technicians, assets, accountRoomResult] = await Promise.all([
       db.query(
         "SELECT id, nama_kategori FROM knowledge_kategori ORDER BY nama_kategori"
       ),
@@ -166,6 +166,10 @@ router.get("/meta/options", verifyToken, async (_req, res) => {
       db.query(
         "SELECT id_asset, asset_code, brand_model FROM asset WHERE status <> 'retired' ORDER BY asset_code"
       ),
+      db.query(
+        "SELECT u.id, u.ruangan FROM login l JOIN unit u ON u.id = l.id_ruangan WHERE l.id = $1",
+        [req.user.id]
+      ),
     ]);
 
     res.json({
@@ -175,6 +179,7 @@ router.get("/meta/options", verifyToken, async (_req, res) => {
         priorities: priorities.rows,
         technicians: technicians.rows,
         assets: assets.rows,
+        accountRoom: accountRoomResult.rows[0] || null,
       },
     });
   } catch (error) {
@@ -743,7 +748,11 @@ router.post("/", verifyToken, async (req, res) => {
       prioritas,
       deskripsi,
     } = req.body;
-    const room = ruangan ?? lokasi;
+    const assignedRoomResult = await client.query(
+      "SELECT id_ruangan FROM login WHERE id = $1",
+      [req.user.id]
+    );
+    const room = (ruangan ?? lokasi) || assignedRoomResult.rows[0]?.id_ruangan;
 
     if (
       !judul?.trim() ||
@@ -791,6 +800,11 @@ router.post("/", verifyToken, async (req, res) => {
       }
       roomId = roomRes.rows[0].id;
     }
+    const validRoom = await client.query('SELECT id FROM unit WHERE id = $1', [roomId]);
+    if (!validRoom.rowCount) {
+      return res.status(400).json({ message: 'Lokasi/ruangan tidak ditemukan' });
+    }
+    roomId = validRoom.rows[0].id;
 
     // Choose the technician with the smallest active-ticket workload. Ties use
     // the lowest ID so assignment stays deterministic.

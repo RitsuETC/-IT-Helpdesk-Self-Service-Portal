@@ -16,6 +16,7 @@
   "migrate:maintenance-ledger": "node migrations/013_link_sparepart_transactions_to_maintenance.js",
   "migrate:movement-ledger": "node migrations/014_link_sparepart_transactions_to_movements.js",
   "migrate:ticket-comment-assets": "node migrations/015_link_ticket_comments_to_assets.js",
+  "migrate:user-rooms": "node migrations/016_assign_rooms_to_users.js",
   "test": "echo \"Error: no test specified\" && exit 1"
 },
   "keywords": [],

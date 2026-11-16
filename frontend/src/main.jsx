@@ -781,12 +781,10 @@ function App() {
                     setLoginError('')
                     setShowPassword(false)
                     setShowLoginModal(true)
+                  } else if (session.user.role === 'user') {
+                    setShowCreateTicketModal(true)
                   } else {
-                    if (session.user.role === 'user') {
-                      setShowCreateTicketModal(true)
-                    } else {
-                      setPage('tickets')
-                    }
+                    setPage('tickets')
                   }
                 }}
               >

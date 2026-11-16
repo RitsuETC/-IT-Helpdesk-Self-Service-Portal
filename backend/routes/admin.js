@@ -13,7 +13,7 @@ router.get("/setup", async (_req, res) => {
     const [categories, rooms, users] = await Promise.all([
       db.query("SELECT id, nama_kategori FROM knowledge_kategori ORDER BY nama_kategori"),
       db.query("SELECT id, ruangan FROM unit ORDER BY ruangan"),
-      db.query('SELECT id, "Nama" AS nama, email, role FROM login ORDER BY "Nama"'),
+      db.query('SELECT l.id, l."Nama" AS nama, l.email, l.role, l.id_ruangan, u.ruangan AS nama_ruangan FROM login l LEFT JOIN unit u ON u.id = l.id_ruangan ORDER BY l."Nama"'),
     ]);
     res.json({ data: { categories: categories.rows, rooms: rooms.rows, users: users.rows } });
   } catch (error) { res.status(500).json({ message: "Gagal mengambil data admin", error: error.message }); }
@@ -62,12 +62,14 @@ router.delete("/rooms/:id", async (req, res) => {
     const usage = await db.query(`
       SELECT
         (SELECT count(*) FROM tiket WHERE ruangan = $1) AS tickets,
+        (SELECT count(*) FROM login WHERE id_ruangan = $1) AS users,
         (SELECT count(*) FROM asset WHERE id_ruangan = $1) AS assets,
         (SELECT count(*) FROM asset_movement WHERE from_location = $1 OR to_location = $1) AS movements
     `, [req.params.id]);
     const references = usage.rows[0];
     const details = [];
     if (Number(references.tickets)) details.push(`${references.tickets} tiket`);
+    if (Number(references.users)) details.push(`${references.users} akun`);
     if (Number(references.assets)) details.push(`${references.assets} aset`);
     if (Number(references.movements)) details.push(`${references.movements} riwayat pergerakan aset`);
     if (details.length) {
@@ -93,14 +95,30 @@ router.patch("/users/:id/role", async (req, res) => {
   } catch (error) { res.status(500).json({ message: "Gagal memperbarui role", error: error.message }); }
 });
 
+router.patch("/users/:id/room", async (req, res) => {
+  try {
+    const roomId = Number(req.body.id_ruangan);
+    if (!Number.isInteger(roomId)) return res.status(400).json({ message: "Ruangan tidak valid" });
+    const roomResult = await db.query("SELECT id FROM unit WHERE id = $1", [roomId]);
+    if (!roomResult.rowCount) return res.status(400).json({ message: "Ruangan tidak ditemukan" });
+    const result = await db.query('UPDATE login SET id_ruangan = $1 WHERE id = $2 RETURNING id, "Nama" AS nama', [roomId, req.params.id]);
+    if (!result.rowCount) return res.status(404).json({ message: "Akun tidak ditemukan" });
+    await logAudit(db, req, { action: 'UPDATE_USER_ROOM', detail: `Mengubah ruangan akun ${result.rows[0].nama}`, entityType: 'user', entityId: result.rows[0].id, metadata: { id_ruangan: roomId } });
+    res.json({ message: "Ruangan akun berhasil diperbarui" });
+  } catch (error) { res.status(500).json({ message: "Gagal memperbarui ruangan akun", error: error.message }); }
+});
+
 router.post("/users", async (req, res) => {
   try {
-    const { nama, email, password, role = "user" } = req.body;
-    if (!nama?.trim() || !email?.trim() || !password || !["user", "admin", "teknisi"].includes(role)) return res.status(400).json({ message: "Data akun tidak lengkap" });
+    const { nama, email, password, role = "user", id_ruangan } = req.body;
+    const roomId = Number(id_ruangan);
+    if (!nama?.trim() || !email?.trim() || !password || !["user", "admin", "teknisi"].includes(role) || !Number.isInteger(roomId)) return res.status(400).json({ message: "Data akun tidak lengkap" });
+    const roomResult = await db.query("SELECT id FROM unit WHERE id = $1", [roomId]);
+    if (!roomResult.rowCount) return res.status(400).json({ message: "Ruangan tidak ditemukan" });
     const existing = await db.query("SELECT id FROM login WHERE email = $1 LIMIT 1", [email.trim()]);
     if (existing.rowCount) return res.status(409).json({ message: "Email sudah digunakan" });
     const hash = await bcrypt.hash(password, 10);
-    const { rows } = await db.query('INSERT INTO login ("Nama", email, password, role) VALUES ($1, $2, $3, $4) RETURNING id, "Nama" AS nama, email, role', [nama.trim(), email.trim(), hash, role]);
+    const { rows } = await db.query('INSERT INTO login ("Nama", email, password, role, id_ruangan) VALUES ($1, $2, $3, $4, $5) RETURNING id, "Nama" AS nama, email, role, id_ruangan', [nama.trim(), email.trim(), hash, role, roomId]);
     await logAudit(db, req, { action: 'CREATE_USER', detail: `Membuat akun ${rows[0].nama} sebagai ${role}`, entityType: 'user', entityId: rows[0].id });
     res.status(201).json({ data: rows[0] });
   } catch (error) { res.status(500).json({ message: "Gagal membuat akun", error: error.message }); }

@@ -21,7 +21,9 @@ CREATE TABLE public.login (
   email character varying,
   password character varying,
   role USER-DEFINED,
-  CONSTRAINT login_pkey PRIMARY KEY (id)
+  id_ruangan integer,
+  CONSTRAINT login_pkey PRIMARY KEY (id),
+  CONSTRAINT login_id_ruangan_fkey FOREIGN KEY (id_ruangan) REFERENCES public.unit(id)
 );
 CREATE TABLE public.asset (
   id_asset integer GENERATED ALWAYS AS IDENTITY NOT NULL,

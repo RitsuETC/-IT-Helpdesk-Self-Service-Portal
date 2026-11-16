@@ -37,7 +37,8 @@ function Admin({ token, articles, onChanged, onError, user }) {
     nama: '',
     email: '',
     password: '',
-    role: 'user'
+    role: 'user',
+    id_ruangan: ''
   })
   const [userQuery, setUserQuery] = useState('')
   const [adminPage, setAdminPage] = useState('knowledge')
@@ -188,6 +189,20 @@ function Admin({ token, articles, onChanged, onError, user }) {
         token,
         method: 'PATCH',
         body: { role }
+      })
+
+      await loadSetup()
+    } catch (error) {
+      onError(error.message)
+    }
+  }
+
+  const changeRoom = async (id, id_ruangan) => {
+    try {
+      await api(`/admin/users/${id}/room`, {
+        token,
+        method: 'PATCH',
+        body: { id_ruangan }
       })
 
       await loadSetup()
@@ -780,7 +795,8 @@ function Admin({ token, articles, onChanged, onError, user }) {
                       nama: '',
                       email: '',
                       password: '',
-                      role: 'user'
+                      role: 'user',
+                      id_ruangan: ''
                     })
                 )
               }
@@ -834,6 +850,20 @@ function Admin({ token, articles, onChanged, onError, user }) {
                 </select>
               </label>
 
+              <label>
+                Ruangan akun
+                <select
+                  value={newUser.id_ruangan}
+                  onChange={(e) => setNewUser({ ...newUser, id_ruangan: e.target.value })}
+                  required
+                >
+                  <option value="">Pilih ruangan</option>
+                  {setup.rooms.map((room) => (
+                    <option key={room.id} value={room.id}>{room.ruangan}</option>
+                  ))}
+                </select>
+              </label>
+
               <button style={{ marginTop: 'auto' }}>Tambah Akun</button>
             </form>
           </div>
@@ -884,10 +914,22 @@ function Admin({ token, articles, onChanged, onError, user }) {
                           <div>
                             <b style={{ display: 'block', fontSize: '0.825rem', color: '#1f2937' }}>{user.nama}</b>
                             <small style={{ color: '#64748b', fontSize: '0.725rem' }}>{user.email}</small>
+                            <small style={{ display: 'block', color: '#64748b', fontSize: '0.725rem' }}>Ruangan: {user.nama_ruangan || 'Belum ditetapkan'}</small>
                           </div>
                         </div>
 
                         <span className="user-actions">
+                          <select
+                            value={user.id_ruangan || ''}
+                            onChange={(e) => changeRoom(user.id, e.target.value)}
+                            aria-label={`Ruangan ${user.nama}`}
+                          >
+                            <option value="" disabled>Pilih ruangan</option>
+                            {setup.rooms.map((room) => (
+                              <option key={room.id} value={room.id}>{room.ruangan}</option>
+                            ))}
+                          </select>
+
                           <select
                             value={user.role}
                             onChange={(e) => changeRole(user.id, e.target.value)}

@@ -3,8 +3,12 @@ create table "public"."login" (
   "Nama"     character varying(100),
   "email"    character varying(200),
   "password" character varying(200),
+  "id_ruangan" integer,
   constraint "login_pkey" primary key (id)
 );
+
+alter table "public"."login"
+  add constraint "login_id_ruangan_fkey" foreign key ("id_ruangan") references "public"."unit" ("id") on delete restrict;
 
 alter table "public"."login"
   enable row level security;
