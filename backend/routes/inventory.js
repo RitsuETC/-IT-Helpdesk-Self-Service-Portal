@@ -243,7 +243,6 @@ router.post('/assets', adminOnly, async (req, res) => {
     const unitCount = Number(req.body.unit_count || 1);
     if (!asset_code?.trim() || !positiveInt(id_ruangan)) return res.status(400).json({ message: 'Kode aset dan lokasi wajib diisi' });
     if (!positiveInt(unitCount) || unitCount > 100) return res.status(400).json({ message: 'Jumlah unit harus antara 1 dan 100' });
-    if (unitCount > 1 && req.body.serial_number?.trim()) return res.status(400).json({ message: 'Nomor seri harus diisi satu per satu setelah aset dibuat dalam batch' });
     if (!validateNonNegative(res, [req.body.price, req.body.stock], 'Harga atau stok')) return;
     
     const values = assetFields.map((field) => {
@@ -259,7 +258,9 @@ router.post('/assets', adminOnly, async (req, res) => {
     const createdAssets = [];
     for (let index = 0; index < unitCount; index += 1) {
       const unitValues = [...values];
-      unitValues[assetFields.indexOf('asset_code')] = unitCount === 1 ? asset_code.trim() : `${asset_code.trim()}-${String(index + 1).padStart(3, '0')}`;
+      const unitCode = unitCount === 1 ? asset_code.trim() : `${asset_code.trim()}-${String(index + 1).padStart(3, '0')}`;
+      unitValues[assetFields.indexOf('asset_code')] = unitCode;
+      unitValues[assetFields.indexOf('serial_number')] = `SN-${unitCode}`;
       if (unitCount > 1) unitValues[assetFields.indexOf('stock')] = 1;
       const { rows } = await client.query(`INSERT INTO asset (${assetFields.join(', ')}) VALUES (${unitValues.map((_, valueIndex) => `$${valueIndex + 1}`).join(', ')}) RETURNING *`, unitValues);
       createdAssets.push(rows[0]);
@@ -288,7 +289,10 @@ router.put('/assets/:id', adminOnly, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'Aset tidak ditemukan' });
     }
-    const values = assetFields.map((field) => req.body[field] === '' ? null : req.body[field] ?? null);
+    const values = assetFields.map((field) => {
+      if (field === 'serial_number') return req.body.serial_number || `SN-${req.body.asset_code || previous.rows[0].asset_code}`;
+      return req.body[field] === '' ? null : req.body[field] ?? null;
+    });
     values.push(req.params.id);
     const { rows } = await client.query(`UPDATE asset SET ${assetFields.map((field, i) => `${field} = $${i + 1}`).join(', ')}, updated_at = NOW() WHERE id_asset = $${values.length} RETURNING *`, values);
     const stockBefore = Number(previous.rows[0].stock);

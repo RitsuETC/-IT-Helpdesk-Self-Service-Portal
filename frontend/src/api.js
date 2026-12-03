@@ -1,11 +1,13 @@
 function resolveApiUrl() {
   const configuredUrl = import.meta.env.VITE_API_URL?.trim()
   if (configuredUrl) {
-    const normalized = configuredUrl.replace(/\/+$/, '')
-    if (normalized.includes('localhost') || normalized.includes('127.0.0.1') || normalized.includes('0.0.0.0')) {
-      return normalized
+    const parsedUrl = new URL(configuredUrl)
+    const loopbackHosts = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'])
+    const pageHost = typeof window !== 'undefined' ? window.location.hostname : ''
+    if (import.meta.env.DEV && loopbackHosts.has(parsedUrl.hostname.toLowerCase()) && pageHost && !loopbackHosts.has(pageHost.toLowerCase())) {
+      parsedUrl.hostname = pageHost
     }
-    return normalized
+    return parsedUrl.toString().replace(/\/+$/, '')
   }
 
   if (import.meta.env.DEV && typeof window !== 'undefined') {

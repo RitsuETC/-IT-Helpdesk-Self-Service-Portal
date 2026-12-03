@@ -162,7 +162,7 @@ function printDocument(html) {
 }
 
 function Field({ label, children }) { return <label className="inventory-field"><span>{label}</span>{children}</label> }
-function Input({ name, value, onChange, type = 'text', required = false, placeholder, min }) { return <input name={name} value={value ?? ''} onChange={onChange} type={type} required={required} placeholder={placeholder} min={min} /> }
+function Input({ name, value, onChange, type = 'text', required = false, placeholder, min, readOnly = false }) { return <input name={name} value={value ?? ''} onChange={onChange} type={type} required={required} placeholder={placeholder} min={min} readOnly={readOnly} /> }
 function Select({ name, value, onChange, children, required = false }) { return <select name={name} value={value ?? ''} onChange={onChange} required={required}>{children}</select> }
 function Textarea({ name, value, onChange, required = false, placeholder, rows = 3 }) { return <textarea name={name} value={value ?? ''} onChange={onChange} required={required} placeholder={placeholder} rows={rows} /> }
 function FormActions({ onCancel, label = 'Simpan' }) { return <div className="inventory-form-actions"><button type="submit" className="primary-button">{label}</button>{onCancel && <button type="button" className="secondary-button" onClick={onCancel}>Batal</button>}</div> }
@@ -650,7 +650,7 @@ export default function Inventory({ token, user, onBack, onError }) {
                     <Field label="Lokasi/Ruangan *"><Select name="id_ruangan" value={asset.id_ruangan} onChange={update(setAsset)} required><option value="">Pilih ruangan</option>{setup.rooms.map((item) => <option key={item.id} value={item.id}>{item.ruangan}</option>)}</Select></Field>
                     <Field label="Pengguna"><Select name="id_user" value={asset.id_user} onChange={update(setAsset)}><option value="">Tidak ada</option>{userOptions}</Select></Field>
                     <Field label="Merek/Model"><Input name="brand_model" value={asset.brand_model} onChange={update(setAsset)} /></Field>
-                    <Field label="Serial Number"><Input name="serial_number" value={asset.serial_number} onChange={update(setAsset)} /></Field>
+                    <Field label={assetEditingId ? 'Serial Number' : 'Serial Number (otomatis)'}><Input name="serial_number" value={assetEditingId ? asset.serial_number : asset.asset_code.trim() ? `SN-${asset.asset_code.trim()}${Number(asset.unit_count) > 1 ? `-001 sampai -${String(asset.unit_count).padStart(3, '0')}` : ''}` : ''} readOnly /></Field>
                     <Field label="Tanggal Pembelian"><Input name="purchase_year" value={asset.purchase_year} onChange={update(setAsset)} type="date" /></Field>
                     <Field label="Tanggal Mulai Dipakai"><Input name="in_service_date" value={asset.in_service_date} onChange={update(setAsset)} type="date" /></Field>
                     <Field label="Harga"><Input name="price" value={asset.price} onChange={update(setAsset)} type="number" min="0" /></Field>
