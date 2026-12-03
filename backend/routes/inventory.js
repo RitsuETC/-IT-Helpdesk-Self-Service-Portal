@@ -55,7 +55,7 @@ router.get('/setup', async (_req, res) => {
       db.query('SELECT id, ruangan FROM unit ORDER BY ruangan'),
       db.query('SELECT id, "Nama" AS name, email, role FROM login ORDER BY "Nama"'),
       db.query('SELECT id, judul FROM tiket ORDER BY id DESC LIMIT 100'),
-      db.query('SELECT * FROM master_product ORDER BY product_name'),
+      db.query(`SELECT mp.*, COALESCE(array_agg(mps.id_master_sparepart ORDER BY mps.id_master_sparepart) FILTER (WHERE mps.id_master_sparepart IS NOT NULL), '{}') AS compatible_sparepart_ids FROM master_product mp LEFT JOIN master_product_sparepart mps ON mps.id_master_product = mp.id GROUP BY mp.id ORDER BY mp.product_name`),
       db.query('SELECT * FROM master_sparepart ORDER BY sparepart_name')
     ]);
     
@@ -93,9 +93,30 @@ router.get('/dashboard', async (_req, res) => {
 });
 
 const masterProductFields = ['sku_code', 'product_name', 'id_category', 'default_price', 'specifications'];
+const compatibleSparepartIds = (value) => {
+  if (value == null) return null;
+  if (!Array.isArray(value)) throw Object.assign(new Error('Daftar sparepart kompatibel tidak valid'), { status: 400 });
+  const ids = [...new Set(value.map(Number))];
+  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) throw Object.assign(new Error('Pilihan sparepart kompatibel tidak valid'), { status: 400 });
+  return ids;
+};
+async function syncCompatibleSpareparts(client, productId, ids) {
+  if (ids == null) return;
+  if (ids.length) {
+    const result = await client.query('SELECT id FROM master_sparepart WHERE id = ANY($1::int[])', [ids]);
+    if (result.rowCount !== ids.length) throw Object.assign(new Error('Master sparepart tidak ditemukan'), { status: 400 });
+  }
+  await client.query('DELETE FROM master_product_sparepart WHERE id_master_product = $1', [productId]);
+  for (const id of ids) {
+    await client.query('INSERT INTO master_product_sparepart (id_master_product, id_master_sparepart) VALUES ($1, $2)', [productId, id]);
+  }
+}
+
 router.post('/master-products', adminOnly, async (req, res) => {
+  const client = await db.connect();
   try {
     const { sku_code, product_name, id_category, default_price, specifications } = req.body;
+    const compatibleIds = compatibleSparepartIds(req.body.compatible_sparepart_ids);
     if (!sku_code?.trim() || !product_name?.trim()) {
       return res.status(400).json({ message: 'SKU dan nama produk wajib diisi' });
     }
@@ -104,34 +125,47 @@ router.post('/master-products', adminOnly, async (req, res) => {
       sku_code.trim(), product_name.trim(), id_category || null, default_price || null,
       specifications && typeof specifications === 'object' ? specifications : {}
     ];
-    const { rows } = await db.query(
+    await client.query('BEGIN');
+    const { rows } = await client.query(
       `INSERT INTO master_product (${masterProductFields.join(', ')})
        VALUES ($1, $2, $3, $4, $5) RETURNING *`,
       values
     );
-    await logAudit(db, req, { action: 'CREATE_MASTER_PRODUCT', detail: `Menambahkan master produk ${rows[0].sku_code}`, entityType: 'master_product', entityId: rows[0].id });
+    await syncCompatibleSpareparts(client, rows[0].id, compatibleIds);
+    await logAudit(client, req, { action: 'CREATE_MASTER_PRODUCT', detail: `Menambahkan master produk ${rows[0].sku_code}`, entityType: 'master_product', entityId: rows[0].id });
+    await client.query('COMMIT');
     res.status(201).json({ data: rows[0] });
   } catch (error) {
-    res.status(error.code === '23505' ? 409 : 500).json({ message: error.code === '23505' ? 'SKU sudah digunakan' : 'Gagal menambah master produk', error: error.message });
-  }
+    await client.query('ROLLBACK');
+    res.status(error.status || (error.code === '23505' ? 409 : 500)).json({ message: error.message || 'Gagal menambah master produk', error: error.message });
+  } finally { client.release(); }
 });
 
 router.put('/master-products/:id', adminOnly, async (req, res) => {
+  const client = await db.connect();
   try {
     const { sku_code, product_name, id_category, default_price, specifications } = req.body;
+    const compatibleIds = compatibleSparepartIds(req.body.compatible_sparepart_ids);
     if (!sku_code?.trim() || !product_name?.trim()) return res.status(400).json({ message: 'SKU dan nama produk wajib diisi' });
     if (!validateNonNegative(res, [default_price], 'Harga default')) return;
-    const previous = await db.query('SELECT * FROM master_product WHERE id = $1', [req.params.id]);
-    if (!previous.rowCount) return res.status(404).json({ message: 'Master produk tidak ditemukan' });
-    const { rows } = await db.query(
+    await client.query('BEGIN');
+    const previous = await client.query('SELECT * FROM master_product WHERE id = $1', [req.params.id]);
+    if (!previous.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Master produk tidak ditemukan' });
+    }
+    const { rows } = await client.query(
       `UPDATE master_product
        SET sku_code = $1, product_name = $2, id_category = $3, default_price = $4, specifications = $5
        WHERE id = $6 RETURNING *`,
       [sku_code.trim(), product_name.trim(), id_category || null, default_price || null, specifications && typeof specifications === 'object' ? specifications : {}, req.params.id]
     );
-    await logAudit(db, req, { action: 'UPDATE_MASTER_PRODUCT', detail: `Memperbarui master produk ${rows[0].sku_code}`, entityType: 'master_product', entityId: rows[0].id, metadata: { changes: changedValues(previous.rows[0], rows[0], masterProductFields) } });
+    await syncCompatibleSpareparts(client, rows[0].id, compatibleIds);
+    await logAudit(client, req, { action: 'UPDATE_MASTER_PRODUCT', detail: `Memperbarui master produk ${rows[0].sku_code}`, entityType: 'master_product', entityId: rows[0].id, metadata: { changes: changedValues(previous.rows[0], rows[0], masterProductFields), compatible_sparepart_ids: compatibleIds } });
+    await client.query('COMMIT');
     res.json({ data: rows[0] });
-  } catch (error) { res.status(error.code === '23505' ? 409 : 500).json({ message: error.code === '23505' ? 'SKU sudah digunakan' : 'Gagal mengubah master produk', error: error.message }); }
+  } catch (error) { await client.query('ROLLBACK'); res.status(error.status || (error.code === '23505' ? 409 : 500)).json({ message: error.message || 'Gagal mengubah master produk', error: error.message }); }
+  finally { client.release(); }
 });
 
 router.delete('/master-products/:id', adminOnly, async (req, res) => {
@@ -196,17 +230,20 @@ router.get('/assets', async (req, res) => {
     if (req.query.status) add('a.status = ?', req.query.status);
     if (req.query.condition) add('a.condition = ?', req.query.condition);
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    const result = await db.query(`SELECT a.*, c.name AS category_name, u.ruangan, l."Nama" AS user_name, mp.sku_code AS master_sku FROM asset a LEFT JOIN asset_category c ON c.id = a.id_category LEFT JOIN unit u ON u.id = a.id_ruangan LEFT JOIN login l ON l.id = a.id_user LEFT JOIN master_product mp ON mp.id = a.id_master_product ${where} ORDER BY a.id_asset DESC`, values);
+    const result = await db.query(`SELECT a.*, c.name AS category_name, u.ruangan, l."Nama" AS user_name, mp.sku_code AS master_sku, mp.product_name, COALESCE((SELECT json_agg(json_build_object('id', ms.id, 'sku_code', ms.sku_code, 'sparepart_name', ms.sparepart_name, 'unit', ms.unit, 'stock', COALESCE(s.stock, 0))) FROM master_product_sparepart mps JOIN master_sparepart ms ON ms.id = mps.id_master_sparepart LEFT JOIN sparepart s ON s.id_master_sparepart = ms.id WHERE mps.id_master_product = a.id_master_product), '[]'::json) AS compatible_spareparts FROM asset a LEFT JOIN asset_category c ON c.id = a.id_category LEFT JOIN unit u ON u.id = a.id_ruangan LEFT JOIN login l ON l.id = a.id_user LEFT JOIN master_product mp ON mp.id = a.id_master_product ${where} ORDER BY a.id_asset DESC`, values);
     res.json({ data: result.rows });
   } catch (error) { res.status(500).json({ message: 'Gagal mengambil aset', error: error.message }); }
 });
 
-const assetFields = ['asset_code', 'id_ruangan', 'id_category', 'id_master_product', 'id_user', 'brand_model', 'serial_number', 'purchase_year', 'price', 'stock', 'status', 'condition', 'notes', 'specifications'];
+const assetFields = ['asset_code', 'id_ruangan', 'id_category', 'id_master_product', 'id_user', 'brand_model', 'serial_number', 'purchase_year', 'in_service_date', 'price', 'stock', 'status', 'condition', 'notes', 'specifications'];
 router.post('/assets', adminOnly, async (req, res) => {
   const client = await db.connect();
   try {
     const { asset_code, id_ruangan } = req.body;
+    const unitCount = Number(req.body.unit_count || 1);
     if (!asset_code?.trim() || !positiveInt(id_ruangan)) return res.status(400).json({ message: 'Kode aset dan lokasi wajib diisi' });
+    if (!positiveInt(unitCount) || unitCount > 100) return res.status(400).json({ message: 'Jumlah unit harus antara 1 dan 100' });
+    if (unitCount > 1 && req.body.serial_number?.trim()) return res.status(400).json({ message: 'Nomor seri harus diisi satu per satu setelah aset dibuat dalam batch' });
     if (!validateNonNegative(res, [req.body.price, req.body.stock], 'Harga atau stok')) return;
     
     const values = assetFields.map((field) => {
@@ -214,22 +251,29 @@ router.post('/assets', adminOnly, async (req, res) => {
       if (field === 'status') return value || 'available';
       if (field === 'condition') return value || 'good';
       if (field === 'stock') return value === '' || value == null ? 0 : Number(value);
-      if (['id_category', 'id_master_product', 'id_user', 'serial_number', 'purchase_year', 'price', 'brand_model', 'notes'].includes(field)) return value || null;
+      if (['id_category', 'id_master_product', 'id_user', 'serial_number', 'purchase_year', 'in_service_date', 'price', 'brand_model', 'notes'].includes(field)) return value || null;
       return value ?? null;
     });
 
     await client.query('BEGIN');
-    const { rows } = await client.query(`INSERT INTO asset (${assetFields.join(', ')}) VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, values);
-    if (Number(rows[0].stock) > 0) {
-      await client.query(
-        `INSERT INTO asset_movement (id_asset, to_location, movement_type, notes, id_pic, quantity, asset_quantity)
-         VALUES ($1, $2, 'INITIAL_STOCK', $3, $4, $5, $5)`,
-        [rows[0].id_asset, rows[0].id_ruangan, 'Pencatatan stok awal aset', req.user.id, Number(rows[0].stock)]
-      );
+    const createdAssets = [];
+    for (let index = 0; index < unitCount; index += 1) {
+      const unitValues = [...values];
+      unitValues[assetFields.indexOf('asset_code')] = unitCount === 1 ? asset_code.trim() : `${asset_code.trim()}-${String(index + 1).padStart(3, '0')}`;
+      if (unitCount > 1) unitValues[assetFields.indexOf('stock')] = 1;
+      const { rows } = await client.query(`INSERT INTO asset (${assetFields.join(', ')}) VALUES (${unitValues.map((_, valueIndex) => `$${valueIndex + 1}`).join(', ')}) RETURNING *`, unitValues);
+      createdAssets.push(rows[0]);
+      if (Number(rows[0].stock) > 0) {
+        await client.query(
+          `INSERT INTO asset_movement (id_asset, to_location, movement_type, notes, id_pic, quantity, asset_quantity)
+           VALUES ($1, $2, 'INITIAL_STOCK', $3, $4, $5, $5)`,
+          [rows[0].id_asset, rows[0].id_ruangan, 'Pencatatan stok awal aset', req.user.id, Number(rows[0].stock)]
+        );
+      }
     }
-    await logAudit(client, req, { action: 'CREATE_ASSET', detail: `Menambahkan aset ${rows[0].asset_code}`, entityType: 'asset', entityId: rows[0].id_asset });
+    await logAudit(client, req, { action: 'CREATE_ASSET', detail: `Menambahkan ${unitCount} unit ${createdAssets[0].brand_model || createdAssets[0].asset_code}`, entityType: 'asset', entityId: createdAssets[0].id_asset, metadata: { unit_count: unitCount, asset_codes: createdAssets.map((item) => item.asset_code) } });
     await client.query('COMMIT');
-    res.status(201).json({ data: rows[0] });
+    res.status(201).json({ data: createdAssets[0], units: createdAssets });
   } catch (error) { await client.query('ROLLBACK'); res.status(error.code === '23505' ? 409 : 500).json({ message: error.code === '23505' ? 'Kode atau serial number aset sudah digunakan' : 'Gagal menambah aset', error: error.message }); }
   finally { client.release(); }
 });
@@ -244,7 +288,7 @@ router.put('/assets/:id', adminOnly, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'Aset tidak ditemukan' });
     }
-    const values = assetFields.map((field) => req.body[field] ?? null);
+    const values = assetFields.map((field) => req.body[field] === '' ? null : req.body[field] ?? null);
     values.push(req.params.id);
     const { rows } = await client.query(`UPDATE asset SET ${assetFields.map((field, i) => `${field} = $${i + 1}`).join(', ')}, updated_at = NOW() WHERE id_asset = $${values.length} RETURNING *`, values);
     const stockBefore = Number(previous.rows[0].stock);

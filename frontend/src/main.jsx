@@ -16,7 +16,12 @@ import AuditLog from './audit-log.jsx'
 const savedSession = JSON.parse(localStorage.getItem('helpdesk-session') || 'null')
 
 function App() {
-  const [page, setPage] = useState('landing')
+  const [page, setPage] = useState(() => {
+    const role = savedSession?.user?.role
+    return new URLSearchParams(window.location.search).has('asset') && ['admin', 'teknisi'].includes(role)
+      ? 'inventory'
+      : 'landing'
+  })
   const [session, setSession] = useState(savedSession)
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [showCreateTicketModal, setShowCreateTicketModal] = useState(false)
@@ -30,6 +35,16 @@ function App() {
 
   // State untuk fitur lihat/sembunyikan password
   const [showPassword, setShowPassword] = useState(false)
+
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('asset')) return
+    if (!session) {
+      setShowLoginModal(true)
+      return
+    }
+    if (['admin', 'teknisi'].includes(session.user?.role)) setPage('inventory')
+    else setNotice('QR aset hanya dapat dibuka oleh admin atau teknisi.')
+  }, [session])
 
   useEffect(() => {
     const handleExpiredSession = () => {

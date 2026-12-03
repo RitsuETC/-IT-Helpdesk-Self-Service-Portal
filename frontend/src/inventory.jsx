@@ -9,14 +9,14 @@ const tabs = [
   ['maintenance', 'Maintenance'], ['procurement', 'Pengadaan'], ['master-products', 'Master Aset'], ['master-spareparts', 'Master Sparepart']
 ]
 
-const blankAsset = { asset_code: '', id_category: '', id_master_product: '', id_ruangan: '', id_user: '', brand_model: '', serial_number: '', purchase_year: '', price: '', stock: 0, status: 'available', condition: 'good', notes: '', specifications: '' }
+const blankAsset = { asset_code: '', id_category: '', id_master_product: '', id_ruangan: '', id_user: '', brand_model: '', serial_number: '', purchase_year: '', in_service_date: '', price: '', stock: 1, unit_count: 1, status: 'available', condition: 'good', notes: '', specifications: '' }
 const blankTechnicalSpecs = { processor: '', ram: '', storage: '', operating_system: '', gpu: '', display: '' }
 const blankPart = { name: '', id_category: '', id_master_sparepart: '', stock: 0, min_stock: 0, unit: 'pcs', price: '', supplier: '', notes: '' }
 const blankMovement = { id_asset: '', id_sparepart: '', id_tiket: '', asset_quantity: 1, sparepart_quantity: 1, id_user: '', from_location: '', to_location: '', movement_type: 'TRANSFER', movement_date: '', condition: '', notes: '' }
 const blankTransaction = { id_sparepart: '', transaction_type: 'MASUK', quantity: 1, transaction_date: '', id_tiket: '', notes: '' }
 const blankMaintenance = { id_asset: '', id_sparepart: '', sparepart_quantity: 1, id_tiket: '', maintenance_type: 'Preventive', start_date: '', end_date: '', complaint: '', action: '', result: '', cost: 0, status: 'scheduled', vendor: '', notes: '' }
 const blankProcurement = { po_number: '', request_date: '', approval_date: '', received_date: '', supplier: '', status: 'draft', notes: '', details: [{ id_asset: '', id_sparepart: '', item_name: '', quantity: 1, unit_price: 0 }] }
-const blankMasterProduct = { sku_code: '', product_name: '', id_category: '', default_price: '', processor: '', ram: '', storage: '', operating_system: '', notes: '' }
+const blankMasterProduct = { sku_code: '', product_name: '', id_category: '', default_price: '', processor: '', ram: '', storage: '', operating_system: '', notes: '', compatible_sparepart_ids: [] }
 const blankMasterSparepart = { sku_code: '', sparepart_name: '', id_category: '', default_price: '', unit: 'pcs', min_stock: 0, specifications: '' }
 
 const toDateTimeLocal = (value) => value ? new Date(value).toISOString().slice(0, 16) : ''
@@ -286,6 +286,18 @@ export default function Inventory({ token, user, onBack, onError }) {
     )
   }, [data.assets, search, assetFilters])
   const paginatedAssets = useMemo(() => assets.slice((assetPage - 1) * ITEMS_PER_PAGE, assetPage * ITEMS_PER_PAGE), [assets, assetPage])
+  const assetGroups = useMemo(() => {
+    const groups = new Map()
+    for (const item of assets) {
+      const productName = item.product_name || item.brand_model || item.category_name || 'Aset tanpa model'
+      const groupKey = `${item.id_ruangan || item.ruangan || 'unknown'}:${item.id_master_product || productName}`
+      if (!groups.has(groupKey)) groups.set(groupKey, { room: item.ruangan || 'Lokasi belum diatur', productName, assets: [], totalStock: 0 })
+      const group = groups.get(groupKey)
+      group.assets.push(item)
+      group.totalStock += Number(item.stock || 0)
+    }
+    return [...groups.values()].sort((first, second) => first.room.localeCompare(second.room) || first.productName.localeCompare(second.productName))
+  }, [assets])
 
   const parts = useMemo(() => {
     return data.spareparts.filter((item) => {
@@ -320,7 +332,7 @@ export default function Inventory({ token, user, onBack, onError }) {
 
   const handleOpenAddAsset = () => { setAsset(blankAsset); setAssetEditingId(null); setTechnicalSpecs(blankTechnicalSpecs); setShowAssetModal(true); }
   const handleOpenEditAsset = (item) => {
-    setAsset({ ...blankAsset, ...item, purchase_year: toDateOnly(item.purchase_year) });
+    setAsset({ ...blankAsset, ...item, purchase_year: toDateOnly(item.purchase_year), in_service_date: toDateOnly(item.in_service_date) });
     setTechnicalSpecs(item.specifications && typeof item.specifications === 'object' ? item.specifications : blankTechnicalSpecs);
     setAssetEditingId(item.id_asset);
     setShowAssetModal(true);
@@ -399,7 +411,7 @@ export default function Inventory({ token, user, onBack, onError }) {
 
   const handleEditMasterProduct = (item) => {
     const specs = typeof item.specifications === 'string' ? JSON.parse(item.specifications || '{}') : (item.specifications || {})
-    setMasterProduct({ ...blankMasterProduct, sku_code: item.sku_code || '', product_name: item.product_name || '', id_category: item.id_category || '', default_price: item.default_price || '', processor: specs.processor || '', ram: specs.ram || '', storage: specs.storage || '', operating_system: specs.operating_system || '', notes: specs.notes || item.notes || '' })
+    setMasterProduct({ ...blankMasterProduct, sku_code: item.sku_code || '', product_name: item.product_name || '', id_category: item.id_category || '', default_price: item.default_price || '', processor: specs.processor || '', ram: specs.ram || '', storage: specs.storage || '', operating_system: specs.operating_system || '', notes: specs.notes || item.notes || '', compatible_sparepart_ids: (item.compatible_sparepart_ids || []).map(String) })
     setMasterProductEditingId(item.id); setShowMasterProductModal(true);
   }
 
@@ -473,6 +485,35 @@ export default function Inventory({ token, user, onBack, onError }) {
           <Select value={assetFilters.status} onChange={(event) => setAssetFilters({ ...assetFilters, status: event.target.value })}><option value="">Semua status</option><option value="available">Tersedia</option><option value="in_use">Digunakan</option><option value="repair">Perbaikan</option></Select>
           <Select value={assetFilters.condition} onChange={(event) => setAssetFilters({ ...assetFilters, condition: event.target.value })}><option value="">Semua kondisi</option><option value="good">Baik</option><option value="fair">Cukup</option><option value="broken">Rusak</option></Select>
         </div>
+
+        <section aria-label="Rekap aset per ruangan dan produk" style={{ margin: '14px 0 18px', border: '1px solid #dbe5e1', borderRadius: '8px', overflow: 'hidden' }}>
+          <div style={{ padding: '12px 14px', background: '#f0fdf4', borderBottom: '1px solid #dbe5e1' }}>
+            <strong style={{ color: '#065f46' }}>Rekap aset per ruangan dan produk</strong>
+            <span style={{ display: 'block', marginTop: '3px', color: '#64748b', fontSize: '12px' }}>Setiap kode adalah unit yang dapat dilacak dan dipindai sendiri.</span>
+          </div>
+          <div style={{ display: 'grid', gap: '1px', background: '#e2e8f0' }}>
+            {assetGroups.map((group) => (
+              <details key={`${group.room}-${group.productName}`} style={{ background: '#fff' }}>
+                <summary style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '8px 12px', padding: '11px 14px', cursor: 'pointer', color: '#1f2937' }}>
+                  <span>{group.room}</span>
+                  <strong>{group.productName}</strong>
+                  <span style={{ color: '#475569', fontSize: '12px' }}>{group.assets.length} kode aset</span>
+                  <span style={{ color: '#047857', fontWeight: 700, fontSize: '12px' }}>Stok {group.totalStock}</span>
+                </summary>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '0 14px 12px' }}>
+                  {group.assets.map((item) => (
+                    <span key={item.id_asset} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 7px', border: '1px solid #dbe5e1', borderRadius: '6px', background: '#f8fafc' }}>
+                      <button type="button" className="text-button" onClick={() => setSelectedAsset(item)}>{item.asset_code}</button>
+                      <button type="button" className="text-button" aria-label={`QR aset ${item.asset_code}`} onClick={() => setQrAsset(item)}>QR</button>
+                      <small style={{ color: '#64748b' }}>stok {item.stock ?? 0}</small>
+                    </span>
+                  ))}
+                </div>
+              </details>
+            ))}
+            {!assetGroups.length && <p style={{ margin: 0, padding: '16px', background: '#fff', color: '#64748b', fontSize: '13px' }}>Belum ada data aset.</p>}
+          </div>
+        </section>
 
         <AssetTable items={paginatedAssets} isAdmin={isAdmin} remove={remove} onView={setSelectedAsset} onEdit={handleOpenEditAsset} onPrintQr={setQrAsset} onUpdateStock={(item) => { setStockUpdateType('asset'); setStockUpdateItem(item); setShowStockModal(true); }} />
         <PaginationControls currentPage={assetPage} totalItems={assets.length} itemsPerPage={ITEMS_PER_PAGE} onPageChange={setAssetPage} />
@@ -604,15 +645,16 @@ export default function Inventory({ token, user, onBack, onError }) {
                             </Select>
                         </Field>
                     </div>
-                    <Field label="Kode Aset *"><Input name="asset_code" value={asset.asset_code} onChange={update(setAsset)} required /></Field>
+                    <Field label={assetEditingId ? 'Kode Aset *' : 'Prefix Kode Aset *'}><Input name="asset_code" value={asset.asset_code} onChange={update(setAsset)} required />{!assetEditingId && Number(asset.unit_count) > 1 && <small style={{ color: '#64748b' }}>Kode dibuat otomatis: {asset.asset_code || 'PREFIX'}-001 sampai -{String(asset.unit_count).padStart(3, '0')}</small>}</Field>
                     <Field label="Kategori"><Select name="id_category" value={asset.id_category} onChange={update(setAsset)}><option value="">Pilih kategori</option>{setup.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
                     <Field label="Lokasi/Ruangan *"><Select name="id_ruangan" value={asset.id_ruangan} onChange={update(setAsset)} required><option value="">Pilih ruangan</option>{setup.rooms.map((item) => <option key={item.id} value={item.id}>{item.ruangan}</option>)}</Select></Field>
                     <Field label="Pengguna"><Select name="id_user" value={asset.id_user} onChange={update(setAsset)}><option value="">Tidak ada</option>{userOptions}</Select></Field>
                     <Field label="Merek/Model"><Input name="brand_model" value={asset.brand_model} onChange={update(setAsset)} /></Field>
                     <Field label="Serial Number"><Input name="serial_number" value={asset.serial_number} onChange={update(setAsset)} /></Field>
                     <Field label="Tanggal Pembelian"><Input name="purchase_year" value={asset.purchase_year} onChange={update(setAsset)} type="date" /></Field>
+                    <Field label="Tanggal Mulai Dipakai"><Input name="in_service_date" value={asset.in_service_date} onChange={update(setAsset)} type="date" /></Field>
                     <Field label="Harga"><Input name="price" value={asset.price} onChange={update(setAsset)} type="number" min="0" /></Field>
-                    <Field label="Stok"><Input name="stock" value={asset.stock} onChange={update(setAsset)} type="number" min="0" /></Field>
+                    {assetEditingId ? <Field label="Stok"><Input name="stock" value={asset.stock} onChange={update(setAsset)} type="number" min="0" /></Field> : <Field label="Jumlah unit"><Input name="unit_count" value={asset.unit_count} onChange={update(setAsset)} type="number" min="1" max="100" required /></Field>}
                     <Field label="Status"><Select name="status" value={asset.status} onChange={update(setAsset)}><option value="available">Tersedia</option><option value="in_use">Digunakan</option><option value="repair">Perbaikan</option><option value="retired">Tidak digunakan</option></Select></Field>
                     <Field label="Kondisi"><Select name="condition" value={asset.condition} onChange={update(setAsset)}><option value="good">Baik</option><option value="fair">Cukup</option><option value="broken">Rusak</option></Select></Field>
                     <div style={{ gridColumn: '1 / -1' }}><Field label="Catatan Tambahan"><Textarea name="notes" value={asset.notes} onChange={update(setAsset)} placeholder="Tambahkan deskripsi atau catatan mengenai aset ini..." /></Field></div>
@@ -752,7 +794,7 @@ export default function Inventory({ token, user, onBack, onError }) {
       <div className="modal-backdrop" onClick={() => setShowMasterProductModal(false)}>
         <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '12px', padding: '24px', width: '90%', maxWidth: '600px', maxHeight: '90vh', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}><h2 style={{ margin: '0' }}>{masterProductEditingId ? 'Edit Master Aset' : 'Tambah Master Aset'}</h2><button onClick={() => setShowMasterProductModal(false)} style={{ background: 'none', border: 'none', fontSize: '28px', cursor: 'pointer', color: '#64748b' }}>&times;</button></div>
-          <form className="inventory-form" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }} onSubmit={(event) => { const { sku_code, product_name, id_category, default_price, processor, ram, storage, operating_system, notes } = masterProduct; const specifications = Object.fromEntries(Object.entries({ processor, ram, storage, operating_system, notes }).filter(([, value]) => String(value || '').trim())); submit(event, masterProductEditingId ? `/inventory/master-products/${masterProductEditingId}` : '/inventory/master-products', masterProductEditingId ? 'PUT' : 'POST', { sku_code, product_name, id_category: id_category || null, default_price: default_price || null, specifications }, () => { setMasterProduct(blankMasterProduct); setMasterProductEditingId(null); }) }}>
+          <form className="inventory-form" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }} onSubmit={(event) => { const { sku_code, product_name, id_category, default_price, processor, ram, storage, operating_system, notes, compatible_sparepart_ids } = masterProduct; const specifications = Object.fromEntries(Object.entries({ processor, ram, storage, operating_system, notes }).filter(([, value]) => String(value || '').trim())); submit(event, masterProductEditingId ? `/inventory/master-products/${masterProductEditingId}` : '/inventory/master-products', masterProductEditingId ? 'PUT' : 'POST', { sku_code, product_name, id_category: id_category || null, default_price: default_price || null, specifications, compatible_sparepart_ids }, () => { setMasterProduct(blankMasterProduct); setMasterProductEditingId(null); }) }}>
             <Field label="Kode SKU *"><Input name="sku_code" value={masterProduct.sku_code} onChange={update(setMasterProduct)} placeholder="Contoh: LEN-THINK-14-G5" required /></Field>
             <Field label="Nama produk / model *"><Input name="product_name" value={masterProduct.product_name} onChange={update(setMasterProduct)} placeholder="Contoh: Lenovo ThinkPad E14 Gen 5" required /></Field>
             <Field label="Kategori aset"><Select name="id_category" value={masterProduct.id_category} onChange={update(setMasterProduct)}><option value="">Pilih kategori</option>{setup.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
@@ -761,6 +803,7 @@ export default function Inventory({ token, user, onBack, onError }) {
             <Field label="RAM"><Input name="ram" value={masterProduct.ram} onChange={update(setMasterProduct)} /></Field>
             <Field label="Penyimpanan"><Input name="storage" value={masterProduct.storage} onChange={update(setMasterProduct)} /></Field>
             <Field label="Sistem operasi"><Input name="operating_system" value={masterProduct.operating_system} onChange={update(setMasterProduct)} /></Field>
+            <div style={{ gridColumn: '1 / -1' }}><Field label="Sparepart yang kompatibel"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '7px' }}>{(setup.masterSpareparts || []).map((item) => { const id = String(item.id); const checked = masterProduct.compatible_sparepart_ids.includes(id); return <label key={item.id} style={{ display: 'flex', alignItems: 'center', gap: '9px', padding: '9px 10px', border: `1px solid ${checked ? '#86efac' : '#dbe5e1'}`, borderRadius: '6px', background: checked ? '#f0fdf4' : '#fff', cursor: 'pointer' }}><input type="checkbox" checked={checked} onChange={(event) => setMasterProduct((current) => ({ ...current, compatible_sparepart_ids: event.target.checked ? [...current.compatible_sparepart_ids, id] : current.compatible_sparepart_ids.filter((selectedId) => selectedId !== id) }))} /><span><strong style={{ display: 'block', color: '#334155', fontSize: '12px' }}>{item.sku_code}</strong><small style={{ color: '#64748b' }}>{item.sparepart_name}</small></span></label> })}{!(setup.masterSpareparts || []).length && <small style={{ color: '#64748b' }}>Belum ada master sparepart.</small>}</div></Field></div>
             <div style={{ gridColumn: '1 / -1' }}><Field label="Catatan / spesifikasi tambahan"><Textarea name="notes" value={masterProduct.notes} onChange={update(setMasterProduct)} /></Field></div>
             <div style={{ gridColumn: '1 / -1' }}><FormActions label="Simpan master produk" onCancel={() => setShowMasterProductModal(false)} /></div>
           </form>
@@ -1439,7 +1482,7 @@ function AssetTable({ items, isAdmin, remove, onEdit, onView, onPrintQr, onUpdat
 
 function AssetQrModal({ asset, onClose }) {
   const [qrImage, setQrImage] = useState('')
-  const assetUrl = `${window.location.origin}${window.location.pathname}?asset=${encodeURIComponent(asset.asset_code)}`
+  const assetUrl = `${window.location.origin}${window.location.pathname}?page=inventory&asset=${encodeURIComponent(asset.asset_code)}`
 
   useEffect(() => {
     let active = true
@@ -1640,9 +1683,11 @@ function AssetDetailModal({ asset, maintenance, movements, onClose }) {
     ['Kategori', asset.category_name],
     ['Lokasi', asset.ruangan],
     ['Pengguna', asset.user_name],
-    ['Merek/Model', asset.brand_model],
+    ['Produk / Model', asset.product_name || asset.brand_model],
+    ['Kode SKU', asset.master_sku],
     ['Serial Number', asset.serial_number],
     ['Tanggal Pembelian', purchaseDate],
+    ['Tanggal Mulai Dipakai', asset.in_service_date ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' }).format(new Date(asset.in_service_date)) : '-'],
     ['Harga', asset.price ? rupiah(asset.price) : '-'],
     ['Stok Saat Ini', asset.stock ?? 0],
     ['Status', asset.status],
@@ -1880,6 +1925,20 @@ function AssetDetailModal({ asset, maintenance, movements, onClose }) {
                 )}
               </section>
             )}
+
+            <section>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px', marginBottom: '11px' }}>
+                <div style={{ width: '4px', height: '18px', borderRadius: '999px', background: '#059669' }} />
+                <h3 style={{ margin: 0, color: '#0f172a', fontSize: '14px' }}>Sparepart kompatibel</h3>
+              </div>
+              {asset.compatible_spareparts?.length ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '9px' }}>
+                  {asset.compatible_spareparts.map((part) => (
+                    <DetailCard key={part.id} label={`${part.sku_code} · stok ${part.stock} ${part.unit || ''}`} value={part.sparepart_name} accent={Number(part.stock) > 0} />
+                  ))}
+                </div>
+              ) : <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Belum ada sparepart yang dipetakan untuk produk ini.</p>}
+            </section>
 
             <section>
               <div style={{
